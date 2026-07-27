@@ -60,8 +60,12 @@ _LEGAL: dict[OState, set[OState]] = {
     OState.PARTIAL: {OState.PARTIAL, OState.FILLED, OState.CANCEL_PENDING,
                      OState.EXPIRED},
     OState.CANCEL_PENDING: {OState.CANCELLED, OState.PARTIAL, OState.FILLED},
-    OState.CANCELLED: set(), OState.FILLED: set(),
-    OState.REJECTED: set(), OState.EXPIRED: set(),
+    # Broker truth wins cancellation/expiry races: a venue may report a fill
+    # after our terminal acknowledgement or local timeout.
+    OState.CANCELLED: {OState.PARTIAL, OState.FILLED},
+    OState.FILLED: set(),
+    OState.REJECTED: set(),
+    OState.EXPIRED: {OState.PARTIAL, OState.FILLED},
 }
 
 
@@ -77,6 +81,8 @@ class ManagedOrder:
     avg_fill_price: float = 0.0
     reserved_risk_usd: float = 0.0
     reserved_notional_usd: float = 0.0
+    initial_risk_usd: float = 0.0
+    initial_notional_usd: float = 0.0
     created_at: datetime | None = None
     activate_at: datetime | None = None   # market orders: latency gate
     expire_at: datetime | None = None     # timer-driven cancel
@@ -139,7 +145,9 @@ class OrderManager:
         now = self.clock.now()
         o = ManagedOrder(request=req, created_at=now,
                          reserved_risk_usd=risk_usd,
-                         reserved_notional_usd=notional)
+                         reserved_notional_usd=notional,
+                         initial_risk_usd=risk_usd,
+                         initial_notional_usd=notional)
         if req.order_type == "MARKET" and activation_latency_ms > 0:
             o.activate_at = now + timedelta(milliseconds=activation_latency_ms)
         if ttl_ms is not None:
@@ -178,10 +186,20 @@ class OrderManager:
     def on_fill(self, fill: Fill) -> ManagedOrder:
         """Streaming fill processing with correct cumulative averaging."""
         o = self.orders[fill.client_order_id]
+        if fill.quantity <= 0 or fill.price <= 0:
+            raise ValueError("fill quantity and price must be positive")
+        if fill.quantity > o.remaining + 1e-9:
+            raise ValueError(
+                f"fill quantity {fill.quantity} exceeds remaining quantity {o.remaining}"
+            )
         if o.state in TERMINAL and o.state is not OState.FILLED:
             # Late fill after cancel raced — accept it; broker truth wins.
             log.warning("late_fill_after_terminal", coid=fill.client_order_id,
                         state=o.state.value)
+            # The original order is no longer working, so its unfilled
+            # remainder must not consume a fresh reservation.
+            o.initial_risk_usd = 0.0
+            o.initial_notional_usd = 0.0
         prev_qty = o.filled_qty
         o.avg_fill_price = ((o.avg_fill_price * prev_qty
                              + fill.price * fill.quantity)
@@ -189,14 +207,15 @@ class OrderManager:
         o.filled_qty = prev_qty + fill.quantity
         # proportional reservation release on partials
         frac_remaining = o.remaining / max(o.request.quantity, 1e-12)
-        o.reserved_risk_usd *= frac_remaining if o.remaining > 0 else 0.0
-        o.reserved_notional_usd *= frac_remaining if o.remaining > 0 else 0.0
+        o.reserved_risk_usd = o.initial_risk_usd * frac_remaining
+        o.reserved_notional_usd = o.initial_notional_usd * frac_remaining
         if o.remaining <= 1e-9:
             if o.state is not OState.FILLED:
                 self._transition(o, OState.FILLED, "fill_complete")
         else:
             if o.state in (OState.SUBMITTING, OState.ACKNOWLEDGED,
-                           OState.PARTIAL, OState.CANCEL_PENDING):
+                           OState.PARTIAL, OState.CANCEL_PENDING,
+                           OState.CANCELLED, OState.EXPIRED):
                 if o.state is not OState.PARTIAL:
                     self._transition(o, OState.PARTIAL, "fill_partial")
                 else:

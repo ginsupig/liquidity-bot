@@ -27,3 +27,16 @@ def test_streamed_universe_includes_etfs_and_peers():
     s = Settings(symbols=["MU"], benchmarks={"MU": ["WDC", "SNDK"]})
     u = s.all_streamed_symbols()
     assert set(u) >= {"MU", "WDC", "SNDK", "QQQ", "SMH"}
+
+
+def test_symbols_are_normalized_and_duplicates_rejected():
+    assert Settings(symbols=[" mu "]).symbols == ["MU"]
+    with pytest.raises(ValidationError, match="unique"):
+        Settings(symbols=["MU", "mu"])
+
+
+def test_empty_config_is_rejected_cleanly(tmp_path):
+    path = tmp_path / "empty.yaml"
+    path.write_text("", encoding="utf-8")
+    with pytest.raises(ValueError, match="YAML mapping"):
+        Settings.load(path)

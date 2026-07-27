@@ -47,7 +47,9 @@ def _make_day(root: Path):
                            mu + (0.02 if side is Side.BUY else 0.0), 300, side))
     rec.close()
     real = next(root.glob("date=*")).name
-    (root / real).rename(root / f"date={TQ.date().isoformat()}")
+    target = root / f"date={TQ.date().isoformat()}"
+    if root / real != target:
+        (root / real).rename(target)
     s = Settings(symbols=["MU"], benchmarks={"MU": ["WDC"]},
                  record_root=root, mode="replay")
     s.strategy.no_trade_first_seconds = 0

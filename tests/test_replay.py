@@ -36,7 +36,8 @@ def recorded_day(tmp_path: Path, monkeypatch) -> tuple[Settings, str]:
     # recorder writes under today's date; move to the synthetic date partition
     real_date = next(root.glob("date=*")).name
     target = root / f"date={T0.date().isoformat()}"
-    (root / real_date).rename(target)
+    if root / real_date != target:
+        (root / real_date).rename(target)
     settings = Settings(symbols=["MU"], benchmarks={"MU": ["WDC"]},
                         record_root=root, mode="replay")
     settings.strategy.no_trade_first_seconds = 0

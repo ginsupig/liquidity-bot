@@ -73,6 +73,8 @@ class ConfirmationTimer:
         if self.impulse_ts is None:
             return
         dt = (ts - self.impulse_ts).total_seconds()
+        if dt < 1e-3:   # skip the exact tick that start() was called (dt == 0)
+            return
         if self.peer_latency < 0 and peer_conf >= self.threshold:
             self.peer_latency = dt
         if self.sector_latency < 0 and sector_conf >= self.threshold:

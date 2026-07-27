@@ -79,3 +79,35 @@ def test_duplicate_coid_rejected(tmp_path):
     m.create(req("c1"), 100.0, 10.0, None)
     with pytest.raises(IllegalTransition):
         m.create(req("c1"), 100.0, 10.0, None)
+
+
+def test_multiple_partials_release_reservation_linearly(tmp_path):
+    clock, m = om(tmp_path)
+    o = m.create(req(qty=10), 100.0, 20.0, None)
+    m.mark_submitting("c1")
+    m.on_ack("c1")
+    m.on_fill(Fill("MU", Side.SELL, 2, 100.0, clock.now(), "c1", "t", True))
+    m.on_fill(Fill("MU", Side.SELL, 3, 100.0, clock.now(), "c1", "t", True))
+    assert o.filled_qty == 5
+    assert o.reserved_notional_usd == 500.0
+    assert o.reserved_risk_usd == 10.0
+
+
+def test_late_fill_after_cancel_is_accepted(tmp_path):
+    clock, m = om(tmp_path)
+    o = m.create(req(), 100.0, 20.0, None)
+    m.mark_submitting("c1")
+    m.on_ack("c1")
+    m.request_cancel("c1")
+    m.on_cancel_ack("c1")
+    m.on_fill(Fill("MU", Side.SELL, 4, 100.0, clock.now(), "c1", "t", True))
+    assert o.state is OState.PARTIAL
+    assert o.filled_qty == 4
+
+
+def test_overfill_is_rejected(tmp_path):
+    clock, m = om(tmp_path)
+    m.create(req(), 100.0, 20.0, None)
+    m.mark_submitting("c1")
+    with pytest.raises(ValueError, match="exceeds remaining"):
+        m.on_fill(Fill("MU", Side.SELL, 11, 100.0, clock.now(), "c1", "t"))

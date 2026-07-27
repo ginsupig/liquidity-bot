@@ -14,7 +14,7 @@ from __future__ import annotations
 import enum
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from wliq.core.config import StrategyConfig
 from wliq.core.logging import get_logger
@@ -82,7 +82,6 @@ class SignalStateMachine:
     def on_position_closed(self, symbol: str, ts: datetime) -> None:
         tr = self.tracks.setdefault(symbol, _Track())
         self._go(tr, SState.COOLDOWN, ts, "position_closed")
-        from datetime import timedelta
         tr.cooldown_until = ts + timedelta(seconds=self.cfg.cooldown_s)
 
     def on_entry_fill(self, symbol: str, ts: datetime) -> None:
@@ -95,7 +94,6 @@ class SignalStateMachine:
         tr = self.tracks.setdefault(symbol, _Track())
         if tr.state is SState.ENTRY:
             self._go(tr, SState.COOLDOWN, ts, "entry_unfilled")
-            from datetime import timedelta
             tr.cooldown_until = ts + timedelta(seconds=self.cfg.cooldown_s / 2)
 
     def step(self, f: FeatureVector, action: GovernorAction) -> Signal | None:

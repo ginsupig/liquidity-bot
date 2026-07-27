@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 from datetime import datetime, timezone
+from threading import RLock
 from typing import Any, Callable
 
 from wliq.broker.health import DataHealthMonitor
@@ -45,6 +46,9 @@ class WebullAdapter:
         self.on_noii: Callable[[Noii], None] = lambda _: None
         self._api_client: Any = None
         self._trade_client: Any = None
+        # _trade() initializes through _api(); this must be re-entrant to
+        # avoid deadlocking the first caller when both clients are cold.
+        self._client_lock = RLock()
 
     # -------------------------------------------------------------- parsing
     @staticmethod
@@ -194,7 +198,6 @@ class WebullAdapter:
 
     # ------------------------------------------------------ historical bars
     def download_bars(self, symbol: str, timespan: str = "M1", count: int = 500) -> list[Bar]:
-        from webull.core.client import ApiClient
         from webull.mdata.quotes_client import QuotesClient  # UNVERIFIED module path
 
         api = self._api()
@@ -214,15 +217,20 @@ class WebullAdapter:
     # ------------------------------------------------------------ trade API
     def _api(self) -> Any:
         if self._api_client is None:
-            from webull.core.client import ApiClient
-            self._api_client = ApiClient(self.settings.app_key, self.settings.app_secret, "us")
-            self._api_client.add_endpoint("us", self.settings.api_host)
+            with self._client_lock:
+                if self._api_client is None:
+                    from webull.core.client import ApiClient
+                    client = ApiClient(self.settings.app_key, self.settings.app_secret, "us")
+                    client.add_endpoint("us", self.settings.api_host)
+                    self._api_client = client
         return self._api_client
 
     def _trade(self) -> Any:
         if self._trade_client is None:
-            from webull.trade.trade_client import TradeClient
-            self._trade_client = TradeClient(self._api())
+            with self._client_lock:
+                if self._trade_client is None:
+                    from webull.trade.trade_client import TradeClient
+                    self._trade_client = TradeClient(self._api())
         return self._trade_client
 
     def _assert_live(self) -> None:

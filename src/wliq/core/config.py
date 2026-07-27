@@ -15,20 +15,20 @@ from pydantic import BaseModel, Field, model_validator
 
 
 class RiskConfig(BaseModel):
-    risk_per_trade_usd: float = 20.0
-    max_position_shares: int = 500
-    max_notional_per_symbol_usd: float = 2_000.0
-    max_gross_exposure_usd: float = 5_000.0
-    max_positions: int = 2
-    max_daily_loss_usd: float = 100.0
-    max_consecutive_losses: int = 3
-    max_spread_bps: float = 8.0
-    max_slippage_bps: float = 6.0
-    max_holding_seconds: int = 600
-    stale_data_ms: int = 1500
-    max_order_retries: int = 2
-    symbol_cooldown_seconds: int = 120
-    strategy_cooldown_seconds: int = 300
+    risk_per_trade_usd: float = Field(20.0, gt=0)
+    max_position_shares: int = Field(500, gt=0)
+    max_notional_per_symbol_usd: float = Field(2_000.0, gt=0)
+    max_gross_exposure_usd: float = Field(5_000.0, gt=0)
+    max_positions: int = Field(2, gt=0)
+    max_daily_loss_usd: float = Field(100.0, gt=0)
+    max_consecutive_losses: int = Field(3, gt=0)
+    max_spread_bps: float = Field(8.0, gt=0)
+    max_slippage_bps: float = Field(6.0, ge=0)
+    max_holding_seconds: int = Field(600, gt=0)
+    stale_data_ms: int = Field(1500, gt=0)
+    max_order_retries: int = Field(2, ge=0)
+    symbol_cooldown_seconds: int = Field(120, ge=0)
+    strategy_cooldown_seconds: int = Field(300, ge=0)
     kill_switch: bool = False
 
 
@@ -110,7 +110,7 @@ class Settings(BaseModel):
     environment: Literal["sandbox", "production"] = "sandbox"
     mode: Literal["record", "research", "replay", "paper", "live"] = "record"
     live_trading_enabled: bool = False
-    symbols: list[str]
+    symbols: list[str] = Field(min_length=1)
     market_etf: str = "QQQ"
     sector_etf: str = "SMH"
     benchmarks: dict[str, list[str]] = Field(default_factory=dict)  # symbol -> peers
@@ -123,7 +123,7 @@ class Settings(BaseModel):
     signal_interval_ms: int = 1000
     reconcile_interval_s: int = 45          # periodic live REST reconciliation
     min_data_confidence: float = 0.7        # Sprint-1 quality gate
-    sector_map: dict[str, str] = {}         # symbol -> sector bucket
+    sector_map: dict[str, str] = Field(default_factory=dict)  # symbol -> sector bucket
     session_open: str = "09:30"
     session_close: str = "16:00"
     session_tz: str = "America/New_York"
@@ -137,6 +137,12 @@ class Settings(BaseModel):
 
     @model_validator(mode="after")
     def _fail_closed(self) -> "Settings":
+        normalized = [symbol.strip().upper() for symbol in self.symbols]
+        if any(not symbol for symbol in normalized):
+            raise ValueError("symbols must not contain empty values")
+        if len(set(normalized)) != len(normalized):
+            raise ValueError("symbols must be unique")
+        self.symbols = normalized
         if self.mode == "live" and not self.live_trading_enabled:
             raise ValueError(
                 "mode=live requires live_trading_enabled=true (double opt-in). "
@@ -144,12 +150,17 @@ class Settings(BaseModel):
             )
         if self.mode == "live" and self.environment == "sandbox":
             raise ValueError("mode=live is not permitted against environment=sandbox")
+        if self.mode == "live" and not self.account_id:
+            raise ValueError("mode=live requires WEBULL_ACCOUNT_ID")
         return self
 
     @classmethod
     def load(cls, path: str | Path) -> "Settings":
         with open(path, "r", encoding="utf-8") as fh:
-            return cls.model_validate(yaml.safe_load(fh))
+            data = yaml.safe_load(fh)
+        if not isinstance(data, dict):
+            raise ValueError(f"configuration must be a YAML mapping: {path}")
+        return cls.model_validate(data)
 
     # Secrets: environment only. Never persisted, never logged.
     @property

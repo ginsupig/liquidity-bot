@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import signal as _signal
 import sys
+from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -99,7 +100,6 @@ def run(config: Path = CONFIG_OPT) -> None:
     """Run in the configured mode (record / paper / live)."""
     s = _load(config)
     if s.mode == "record":
-        record.callback  # type: ignore[attr-defined]
         return record(config)  # type: ignore[misc]
     from wliq.runtime import run_session
     run_session(s, paper_only=(s.mode != "live"))
@@ -144,7 +144,7 @@ def research(config: Path = CONFIG_OPT,
         "full_model": rep.full_model, "baselines": rep.baselines,
         "mc_drawdown": rep.mc_drawdown, "stress_costs_doubled": rep.stress,
         "concentration": rep.concentration,
-        "folds": [vars(f) for f in rep.folds],
+        "folds": [asdict(f) for f in rep.folds],
     }, indent=2, default=str))
     typer.echo(f"mined events saved to {out_dir/'mined_events.parquet'}")
 
@@ -204,9 +204,8 @@ def dashboard(config: Path = typer.Option(Path("config/settings.yaml"), "--confi
 def recover(config: Path = typer.Option(Path("config/settings.yaml"), "--config")) -> None:
     """Dry-run startup recovery: show what would be rebuilt after a crash."""
     from wliq.core.clock import WallClock
-    from wliq.core.config import load_settings
     from wliq.runtime import SessionEngine
-    s = load_settings(config)
+    s = _load(config)
     eng = SessionEngine(s, WallClock(), live_adapter=None)
     eng.recover()
     typer.echo(f"positions: {list(eng.pm.positions)}")
@@ -242,10 +241,9 @@ def train(config: Path = typer.Option(Path("config/settings.yaml"), "--config"),
     events. Prints the calibration report; deployment stays manual and gated
     on walk-forward outperformance vs the rule selector."""
     import pandas as pd
-    from wliq.core.config import load_settings
     from wliq.ml.model import calibration_report, train_ranker
     from wliq.ml.store import FeatureStore, label_events
-    s = load_settings(config)
+    s = _load(config)
     feats = FeatureStore(Path(s.record_root) / "feature_store").load()
     mined = pd.read_parquet(events_path)
     labeled = label_events(feats, mined, horizon=horizon)

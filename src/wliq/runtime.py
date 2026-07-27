@@ -217,7 +217,7 @@ class SessionEngine:
     def on_quote(self, q: Quote, raw: bytes | None = None) -> None:
         if raw:
             self.raw.record("quotes", raw)
-        if not self.quality.on_quote(q, arrival=self.clock.now()):
+        if not self.quality.on_quote(q, seq=q.seq, arrival=self.clock.now()):
             return                                     # duplicate — drop
         self.recorder.append_quote(q)
         self.engine.on_quote(q)
@@ -232,7 +232,7 @@ class SessionEngine:
     def on_trade(self, t: Trade, raw: bytes | None = None) -> None:
         if raw:
             self.raw.record("trades", raw)
-        if not self.quality.on_trade(t, arrival=self.clock.now()):
+        if not self.quality.on_trade(t, seq=t.seq, arrival=self.clock.now()):
             return
         self.recorder.append_trade(t)
         self.engine.on_trade(t)
@@ -251,10 +251,10 @@ class SessionEngine:
 
     def on_noii(self, n: Noii, raw: bytes | None = None) -> None:
         self.recorder.append_noii(n)
-        imb = getattr(n, "imbalance_shares", 0.0) or 0.0
-        side = getattr(n, "imbalance_side", "") or ""
-        self.engine.noii_pressure[n.symbol] = (imb if side.upper().startswith("B")
-                                               else -imb)
+        imb = n.imbalance_qty or 0.0
+        side = n.imbalance_side
+        self.engine.noii_pressure[n.symbol] = (imb if side is Side.BUY
+                                               else -imb if side is Side.SELL else 0.0)
 
     # ---------------- decision core ----------------
     def _evaluate(self, q: Quote) -> None:
